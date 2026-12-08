@@ -34,19 +34,56 @@ resource "azurerm_network_security_group" "this" {
   location            = azurerm_resource_group.this.location
   tags                = local.tags
 
-  security_rule {
-    name                       = "allow-ssh-from-my-ip"
-    priority                   = 100
-    direction                  = "Inbound"
-    access                     = "Allow"
-    protocol                   = "Tcp"
-    source_port_range          = "*"
-    destination_port_range     = "22"
-    #source_address_prefix      = "${var.my_ip}/32"
-    source_address_prefix      = "*"
-    destination_address_prefix = "*"
-  }
 }
+
+resource "azurerm_network_security_rule" "ssh"{
+          name                       = "allow-ssh-from-my-ip"
+          priority                   = 100  
+          direction                  = "Inbound"             
+          access                     = "Allow"  
+          protocol                   = "Tcp"    
+          source_port_range          = "*"      
+          destination_port_range     = "22"              
+          #source_address_prefix      = "${var.my_ip}/32"
+          source_address_prefix      = "*"               
+          destination_address_prefix = "*"  
+          resource_group_name         = azurerm_resource_group.this.name                     
+          network_security_group_name = azurerm_network_security_group.this.name
+
+}            
+
+
+
+resource "azurerm_network_security_rule" "https" {
+  name                        = "allow-https"
+  priority                    = 120
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "443"
+  source_address_prefix       = "Internet"
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.this.name
+  network_security_group_name = azurerm_network_security_group.this.name
+}
+
+
+resource "azurerm_network_security_rule" "http" {
+  name                        = "allow-http"
+  priority                    = 115
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "80"
+  source_address_prefix       = "Internet"
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.this.name
+  network_security_group_name = azurerm_network_security_group.this.name
+}
+
+
 
 resource "azurerm_subnet_network_security_group_association" "this" {
   subnet_id                 = azurerm_subnet.this.id
@@ -56,6 +93,7 @@ resource "azurerm_subnet_network_security_group_association" "this" {
 # 4. L'IP publique : l'adresse de la VM sur Internet
 resource "azurerm_public_ip" "this" {
   name                = "pip-${local.project_name}"
+  domain_name_label = "dd-clean-dev"  
   resource_group_name = azurerm_resource_group.this.name
   location            = azurerm_resource_group.this.location
   allocation_method   = "Static"   # l'IP ne change pas, même si la VM redémarre
@@ -63,6 +101,9 @@ resource "azurerm_public_ip" "this" {
   tags                = local.tags
 }
 
+output "fqdn" {
+  value = azurerm_public_ip.this.fqdn
+}
 
 resource "azurerm_network_interface" "this"{
     name = "ni-${local.project_name}" 
@@ -86,7 +127,11 @@ resource "azurerm_linux_virtual_machine" "this" {
       size = local.vm_size
       disk_controller_type = "NVMe"                    
       admin_username = "userkenne" 
-      custom_data = base64encode(file("${path.module}/cloud-init.yaml"))                 
+      # La carte d'identité de la maison, installée au premier démarrage
+      custom_data = base64encode(templatefile("${path.module}/cloud-init.tftpl", {
+      host_private_key = tls_private_key.host.private_key_openssh
+      host_public_key  = trimspace(tls_private_key.host.public_key_openssh)
+      }))  
                                                     
                                                     
       network_interface_ids = [                     
@@ -105,19 +150,14 @@ resource "azurerm_linux_virtual_machine" "this" {
     caching              = "ReadWrite"              
     storage_account_type = "Standard_LRS"           
   }                                                 
-                                                    
-                                                    
-       
+                                                  
        
   source_image_reference {
    publisher = "Canonical"
    offer     = "0001-com-ubuntu-server-jammy"
    sku       = "22_04-lts-gen2"    # ← le "-gen2" à la fin est important
    version   = "latest"
-}
-       
-       
-       
+  }     
                                                     
 }    
 
@@ -128,9 +168,29 @@ resource "tls_private_key" "ssh" {
   rsa_bits  = 4096
 }
 
+# 3. Terraform FABRIQUE la carte d'identité de la VM (clé d'hôte)
+resource "tls_private_key" "host" {
+  algorithm = "ED25519"
+}
+
+locals {
+  admin_username = "userkenne"
+
+  # La photo de la maison : adresse + clé publique d'hôte
+  ssh_known_hosts = "${azurerm_public_ip.this.fqdn} ${trimspace(tls_private_key.host.public_key_openssh)}"
+}
+
+
+
+
 # 2. Terraform ENREGISTRE la clé privée dans un fichier, sur votre PC
 resource "local_sensitive_file" "ssh_private_key" {
   filename        = "${path.module}/cle-vm.pem"
   content         = tls_private_key.ssh.private_key_openssh
   file_permission = "0600"
+}
+
+
+output "ssh_known_hosts" {
+  value = local.ssh_known_hosts
 }
