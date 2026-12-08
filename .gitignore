@@ -3,4 +3,5 @@
 *.tfstate.*
 *.pem
 crash.log
-cloud-init.yaml
+terraform.tfvars
+app/*
