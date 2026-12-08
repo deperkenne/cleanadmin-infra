@@ -58,3 +58,39 @@ variable "postgres_image"{
 variable "postgres_pass" {
   type = string
 }
+
+variable "caddy_image" {
+    type = string
+
+}
+
+variable "kc_postgres_db" {
+    type = string
+}
+
+
+variable "b_postgres_db" {
+  type = string
+}
+
+variable "admin_username"{
+  type = string
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
